@@ -7,8 +7,8 @@ declare(strict_types=1);
 require_once __DIR__ . '/base.php';
 require_once __DIR__ . '/explicar.php';
 
-/** El principio de la página. $menu: true en las páginas de adentro (con Corridas, Tendencias, Problemas, Llave de
- *  subida y Salir). $ancha: true en las páginas anchas (Corridas, Tendencias y Problemas). */
+/** El principio de la página. $menu: true en las páginas de adentro (con Corridas, Tendencias, Problemas, Avisos,
+ *  Llave de subida y Salir). $ancha: true en las páginas anchas (Corridas, Tendencias y Problemas). */
 function abrir_pagina(string $titulo, bool $menu, string $activa = '', bool $ancha = false): void
 {
     encabezados_seguridad();
@@ -43,6 +43,7 @@ function abrir_pagina(string $titulo, bool $menu, string $activa = '', bool $anc
     ' . $a('tendencias', '/tendencias.php', 'Tendencias') . '
     ' . $a('problemas', '/problemas.php', 'Problemas' . ($n > 0 ? '<span class="cuenta-barra"><span aria-hidden="true">!</span>&nbsp;' . $n
             . '<span class="solo-lector"> ' . ($n === 1 ? 'abierto' : 'abiertos') . '</span></span>' : '')) . '
+    ' . $a('avisos', '/avisos.php', 'Avisos') . '
     ' . $a('llave', '/llave.php', '<span class="larga">Llave de subida</span><span class="corta">Llave</span>') . '
     <form method="post" action="/salir.php"><input type="hidden" name="ficha" value="' . h(ficha()) . '"><button type="submit" class="enlace-boton">Salir</button></form>
   </nav>';

@@ -368,3 +368,21 @@ details.mas { margin: 10px 0; }
 details.mas > summary { cursor: pointer; font-weight: 600; font-size: 1.05rem; padding: 8px 0; min-height: 32px; color: var(--texto); }
 details.mas > .problemas { margin-top: 8px; }
 @media (max-width: 700px) { .cuando-cajas { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* ------------------------------------------------------------------ 2.2.0: «Avisos» por correo (Iván, 16-dic: D1) */
+input[type="email"], textarea {
+  font: inherit; color: var(--texto); background: var(--tarjeta);
+  border: 2px solid var(--borde-fuerte); border-radius: 8px; padding: 10px 12px; min-height: 44px; width: 100%;
+}
+textarea { resize: vertical; }
+input::placeholder, textarea::placeholder { color: var(--texto-2); opacity: 1; }
+input[type="email"]:focus-visible, textarea:focus-visible { outline: 3px solid var(--foco); outline-offset: 2px; }
+.formulario-ancho { max-width: 520px; }
+.formulario label { margin: 0; }
+.tabla-avisos td { vertical-align: top; }
+.tabla-nota { font-size: .85rem; }
+/* Con «Avisos», seis pestañas: en un teléfono angosto caben todas sin desplazar la barra */
+@media (max-width: 420px) {
+  .menu a, .menu .enlace-boton { padding: 10px 3px; font-size: .84rem; }
+  .menu .cuenta-barra { margin-left: 3px; padding: 0 5px; }
+}
