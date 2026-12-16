@@ -26,8 +26,10 @@ require_once __DIR__ . '/correo.php';
 const AVISO_RECORDATORIO_HORAS = 4;
 const AVISO_REINTENTO_MINUTOS = 60;
 const AVISO_HISTORIAL = 30;
-/** Como máximo, cuántas corridas detenidas se avisan en una misma revisión (las demás, en la próxima). */
-const AVISO_DETENIDAS_POR_REVISION = 3;
+/** Solo se avisa una corrida detenida o con algo en revisar si empezó hace menos de estas horas (Iván, 16-dic). */
+const AVISO_NUEVAS_HORAS = 24;
+/** …y si llegó al sitio hace menos de estas horas (después de un correo que no salió, se reintenta en 1 hora). */
+const AVISO_LLEGADA_HORAS = 2;
 /** Si la última revisión es más vieja que esto, la tarea programada no está corriendo. */
 const AVISO_REVISION_VIEJA_MINUTOS = 40;
 
@@ -108,36 +110,40 @@ function revisar_avisos(array $corridas, array $estado, int $ahora): array
         $estado['pausa'] = (string)$ultima['clave'];
     }
 
-    // Las corridas que llegaron detenidas, una vez por corrida y de la más vieja a la más nueva. La primera revisión solo
-    // anota las que ya estaban guardadas: no manda correos de corridas viejas.
-    $detenidas = array_values(array_filter($corridas, fn($d) => ($d['resultado'] ?? '') === 'detuvo'));
-    if (!is_array($estado['detenidas'] ?? null)) {
-        $estado['detenidas'] = array_slice(array_map(fn($d) => (string)$d['clave'], $detenidas), 0, 50);
-    } else {
-        $nuevas = array_reverse(array_filter($detenidas, fn($d) => !in_array((string)$d['clave'], $estado['detenidas'], true)));
-        foreach (array_slice($nuevas, 0, AVISO_DETENIDAS_POR_REVISION) as $d) {
-            $correos[] = correo_detenida($d, $ahora);
-            array_unshift($estado['detenidas'], (string)$d['clave']);
-        }
-        $estado['detenidas'] = array_slice($estado['detenidas'], 0, 50);
+    // Lo que llegó desde la revisión anterior (Iván, 16-dic: solo en el momento, nada del pasado): las corridas detenidas
+    // (a las serias) y las que terminaron con algo en revisar (solo a su lista), una vez cada una.
+    $hasta = (int)($estado['avisos_hasta'] ?? 0);
+    foreach (nuevas_para_avisar($corridas, $hasta, $ahora) as $d) {
+        if (($d['resultado'] ?? '') === 'detuvo') $correos[] = correo_detenida($d, $ahora);
+        elseif (en_revisar($d) > 0) $correos[] = correo_revisar($d, $ahora);
     }
-
-    // Cualquier corrida que llegó con algo en revisar (y no se detuvo: esa ya va en las serias), una vez por corrida y solo a
-    // la lista de «revisar». Como las detenidas, la primera revisión solo anota las que ya estaban.
-    $conRevisar = array_values(array_filter($corridas, fn($d) => ($d['resultado'] ?? '') !== 'detuvo' && en_revisar($d) > 0));
-    if (!is_array($estado['revisadas'] ?? null)) {
-        $estado['revisadas'] = array_slice(array_map(fn($d) => (string)$d['clave'], $conRevisar), 0, 50);
-    } else {
-        $nuevas = array_reverse(array_filter($conRevisar, fn($d) => !in_array((string)$d['clave'], $estado['revisadas'], true)));
-        foreach (array_slice($nuevas, 0, AVISO_DETENIDAS_POR_REVISION) as $d) {
-            $correos[] = correo_revisar($d, $ahora);
-            array_unshift($estado['revisadas'], (string)$d['clave']);
-        }
-        $estado['revisadas'] = array_slice($estado['revisadas'], 0, 50);
-    }
+    $estado['avisos_hasta'] = $ahora;
+    unset($estado['detenidas'], $estado['revisadas']);   // las listas de 2.3.0 ya no se usan
 
     $estado['falta'] = $falta;
     return ['correos' => $correos, 'estado' => $estado];
+}
+
+/**
+ * De $lista (corridas, la más nueva primero), las que toca avisar en esta revisión, de la más vieja a la más nueva. Iván,
+ * 16-dic: solo lo que se detecta en el momento, nunca del pasado. Por eso solo cuenta una corrida que **llegó al sitio**
+ * ('recibida') después de la revisión anterior ($hasta), y además hace menos de AVISO_LLEGADA_HORAS, y que empezó hace
+ * menos de AVISO_NUEVAS_HORAS (un respaldo viejo que WizLink vuelve a mandar no avisa). La primera revisión ($hasta 0)
+ * no avisa nada. Antes (2.3.0) se recordaban las ya avisadas en una lista con tope de 50, y las más viejas se olvidaban y
+ * volvían a salir como nuevas.
+ */
+function nuevas_para_avisar(array $lista, int $hasta, int $ahora): array
+{
+    if ($hasta <= 0) return [];
+    $desde = max($hasta, $ahora - AVISO_LLEGADA_HORAS * 3600);
+    $nuevas = [];
+    foreach (array_reverse($lista) as $d) {
+        $llego = (int)($d['recibida'] ?? 0);
+        if ($llego <= $desde || $llego > $ahora) continue;
+        if (momento_de((string)$d['clave']) < $ahora - AVISO_NUEVAS_HORAS * 3600) continue;
+        $nuevas[] = $d;
+    }
+    return $nuevas;
 }
 
 // ------------------------------------------------------------------ el contenido de cada correo
@@ -146,6 +152,14 @@ function revisar_avisos(array $corridas, array $estado, int $ahora): array
 function turno_texto(array $t, int $ahora): string
 {
     return NOMBRES_TIPO[$t['tipo']] . ' de ' . cuando_corto($t['ts'], $ahora);
+}
+
+/** Para el asunto: «de las 10:15 a. m.» si es de hoy; si no, con su día: «de ayer, 10:15 a. m.», «del 10 dic 2026, 10:15 a. m.». */
+function cuando_asunto(int $ts, int $ahora): string
+{
+    if (date('Y-m-d', $ts) === date('Y-m-d', $ahora)) return 'de las ' . hora($ts);
+    $c = cuando_corto($ts, $ahora);
+    return str_starts_with($c, 'ayer') ? 'de ' . $c : 'del ' . $c;
 }
 
 /** «ayer, 10:00 p. m. · Operativa · Terminó» */
@@ -183,7 +197,7 @@ function correo_falta(array $ultima, array $faltan, int $ahora, bool $recordator
         $titulo = 'Siguen sin llegar corridas: ' . ($n === 1 ? 'falta 1' : 'faltan ' . $n);
     } elseif ($n <= 1) {
         $t = $faltan[0] ?? ['ts' => $desde, 'tipo' => 'op'];
-        $asunto = 'WizLink: no llegó la corrida ' . NOMBRES_TIPO[$t['tipo']] . ' de las ' . hora($t['ts']);
+        $asunto = 'WizLink: no llegó la corrida ' . NOMBRES_TIPO[$t['tipo']] . ' ' . cuando_asunto($t['ts'], $ahora);
         $titulo = 'No llegó la corrida ' . turno_texto($t, $ahora);
     } else {
         $asunto = 'WizLink: no llegaron ' . $n . ' corridas (desde ' . cuando_corto($desde, $ahora) . ')';
@@ -252,7 +266,7 @@ function correo_detenida(array $d, int $ahora): array
     } else {
         $datos[] = ['Qué pasó', 'El motivo quedó en el diagnóstico de la corrida.'];
     }
-    return armar_correo('detenida', 'WizLink: se detuvo la corrida ' . NOMBRES_TIPO[tipo_de($d)] . ' de las ' . hora($momento), 'error',
+    return armar_correo('detenida', 'WizLink: se detuvo la corrida ' . NOMBRES_TIPO[tipo_de($d)] . ' ' . cuando_asunto($momento, $ahora), 'error',
         'Se detuvo la corrida ' . NOMBRES_TIPO[tipo_de($d)] . ' de ' . cuando_corto($momento, $ahora),
         'La corrida llegó al respaldo, pero no terminó: WizLink la detuvo sin teclear nada más en Wizard. Lo que alcanzó a leer quedó en el respaldo de la corrida.',
         $datos, [], '');
@@ -278,7 +292,7 @@ function correo_revisar(array $d, int $ahora): array
     if (count($lineas) > 6) $datos[] = [' ', 'y ' . (count($lineas) - 6) . ' más, en el diagnóstico de la corrida'];
     foreach ($casos as $e) if ($e['id'] !== 'otro') { $datos[] = ['Qué hacer', $e['hacer']]; break; }
     $tipo = NOMBRES_TIPO[tipo_de($d)];
-    $c = armar_correo('revisar', 'WizLink: ' . ($n === 1 ? '1 en revisar' : $n . ' en revisar') . ' en la corrida ' . $tipo . ' de las ' . hora($momento), 'atencion',
+    $c = armar_correo('revisar', 'WizLink: ' . ($n === 1 ? '1 en revisar' : $n . ' en revisar') . ' en la corrida ' . $tipo . ' ' . cuando_asunto($momento, $ahora), 'atencion',
         'La corrida ' . $tipo . ' de ' . cuando_corto($momento, $ahora) . ' terminó con ' . ($n === 1 ? '1 consulta' : $n . ' consultas') . ' en revisar',
         'Lo demás llegó a Unify. Lo que quedó en revisar no se descartó: queda en el respaldo de la corrida, con su explicación.', $datos, [], '');
     $c['lista'] = 'revisar';

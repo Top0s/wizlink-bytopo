@@ -17,7 +17,8 @@ if (($argv[1] ?? '') === '--copia') {
     $t = fn(string $s) => (int)strtotime($s);
     $guardar = function (string $corrida, array $extra = []) {
         $clave = str_replace(' ', '_', $corrida);
-        escribir_json(ruta_datos($clave), array_merge(['resultado' => 'termino', 'tipo' => 'op', 'pausa' => '', 'que_hacer' => '', 'forma' => DATOS_FORMA], $extra));
+        escribir_json(ruta_datos($clave), array_merge(['resultado' => 'termino', 'tipo' => 'op', 'pausa' => '', 'que_hacer' => '', 'forma' => DATOS_FORMA,
+            'recibida' => (int)strtotime(str_replace('.', ':', $corrida)) + 900], $extra));
     };
     $res = [];
     $e = ejecutar_revision($t('2026-12-16 01:20'), $enviar);
@@ -125,30 +126,29 @@ $r2 = revisar_avisos([$c('2026-12-16 07.30', ['pausa' => 'Entre a https://otro.s
 ok_c(!str_contains($r2['correos'][0]['texto'] . $r2['correos'][0]['html'], 'otro.sitio.invalid') && !str_contains($r2['correos'][0]['texto'], 'www.otro') && str_contains($r2['correos'][0]['texto'], '[enlace quitado]'), 'pausa: el motivo va sin enlaces');
 
 // ------------------------------------------------------------------ la corrida que se detuvo (Iván, 16-dic)
-$det = fn(string $corrida, array $casos) => $c($corrida, ['resultado' => 'detuvo', 'segundos' => 467, 'casos' => $casos]);
-$base = [$c('2026-12-16 07.30')];
+// Solo lo que llegó al sitio desde la revisión anterior (Iván, 16-dic: «solo en el momento, nada del pasado»).
+// Cada corrida inventada llega al sitio 15 minutos después de empezar, salvo que diga otra cosa.
+$llega = fn(string $corrida, int $min = 15) => t(str_replace('.', ':', $corrida)) + $min * 60;
+$det = fn(string $corrida, array $casos) => $c($corrida, ['resultado' => 'detuvo', 'segundos' => 467, 'casos' => $casos, 'recibida' => $llega($corrida)]);
+$base = [$c('2026-12-16 07.30', ['recibida' => $llega('2026-12-16 07.30')])];
 $r = revisar_avisos(array_merge([$det('2026-12-16 09.00', [])], $base), [], t('2026-12-16 09:20'));
-ok_c($r['correos'] === [] && $r['estado']['detenidas'] === ['2026-12-16_09.00'], 'detenida: la primera revisión solo anota las que ya estaban (sin correos viejos)');
+ok_c($r['correos'] === [] && $r['estado']['avisos_hasta'] === t('2026-12-16 09:20'), 'detenida: la primera revisión no avisa nada (sin correos viejos)');
 $e = $r['estado'];
 $con = [$det('2026-12-16 10.15', [['p' => 'N', 'texto' => 'BlueZone se desconectó del mainframe a las 10:22:40', 'motivo' => '']]), $det('2026-12-16 09.00', [])];
 $r = revisar_avisos(array_merge($con, $base), $e, t('2026-12-16 10:40'));
 $md = $r['correos'][0] ?? ['asunto' => '', 'texto' => ''];
-ok_c(count($r['correos']) === 1 && $md['asunto'] === 'WizLink: se detuvo la corrida Operativa de las 10:15 a. m.', 'detenida: un correo por la corrida nueva que se detuvo');
+ok_c(count($r['correos']) === 1 && $md['asunto'] === 'WizLink: se detuvo la corrida Operativa de las 10:15 a. m.', 'detenida: un correo por la corrida que llegó detenida desde la revisión anterior');
 ok_c(str_contains($md['texto'], 'BlueZone perdió la conexión con el mainframe') && str_contains($md['texto'], 'Qué hacer: Nada, si la corrida siguiente llega') && str_contains($md['texto'], 'Se detuvo después de: 7 min 47 s'), 'detenida: qué pasó y qué hacer, con las palabras del caso conocido');
 ok_c(revisar_avisos(array_merge($con, $base), $r['estado'], t('2026-12-16 10:55'))['correos'] === [], 'detenida: una sola vez por corrida');
 $rara = [$det('2026-12-16 12.30', [['p' => 'E', 'texto' => 'Error inesperado con Cliente Inventado Uno 999999', 'motivo' => 'algo nuevo con Cliente Inventado Uno']])];
 $mr = revisar_avisos(array_merge($rara, $con, $base), $r['estado'], t('2026-12-16 12:50'))['correos'][0] ?? ['texto' => '', 'html' => ''];
 ok_c(!str_contains($mr["texto"] . $mr["html"], "Cliente Inventado") && !str_contains($mr["texto"], "999999") && str_contains($mr["texto"], 'El motivo quedó en el diagnóstico'), 'detenida: un caso desconocido no copia el texto de WizLink (puede traer datos)');
-$muchas = array_map(fn($h) => $det('2026-12-16 ' . $h, []), ['17.00', '15.00', '12.30']);
-$r = revisar_avisos(array_merge([$det('2026-12-16 18.00', [])], $muchas, $con, $base), revisar_avisos(array_merge($con, $base), $e, t('2026-12-16 10:40'))['estado'], t('2026-12-16 18:20'));
-ok_c(count($r['correos']) === 3 && str_contains($r['correos'][0]['asunto'], '12:30 p. m.'), 'detenida: hasta 3 por revisión, de la más vieja a la más nueva');
-ok_c(count(revisar_avisos(array_merge([$det('2026-12-16 18.00', [])], $muchas, $con, $base), $r['estado'], t('2026-12-16 18:35'))['correos']) === 1, 'detenida: la que quedó sale en la revisión siguiente');
 
 // ------------------------------------------------------------------ cualquier revisar, a su propia lista (Iván, 16-dic)
-$rev = fn(string $corrida, array $casos) => $c($corrida, ['casos' => $casos]);
+$rev = fn(string $corrida, array $casos, ?int $recibida = null) => $c($corrida, ['casos' => $casos, 'recibida' => $recibida ?? $llega($corrida)]);
 $flota = ['p' => 'R', 'texto' => 'flota · MGA 07768 · 16DIC26 · REVISAR · leídas 31', 'motivo' => 'TOTAL ON-HAND (25) no coincide con la columna TOT (24)'];
 $r = revisar_avisos([$rev('2026-12-16 07.30', [$flota])], [], t('2026-12-16 08:00'));
-ok_c($r['correos'] === [] && $r['estado']['revisadas'] === ['2026-12-16_07.30'], 'revisar: la primera revisión solo anota las que ya estaban');
+ok_c($r['correos'] === [], 'revisar: la primera revisión no avisa nada');
 $rara = ['p' => 'R', 'texto' => 'contrato raro de Cliente Inventado Dos 999999', 'motivo' => 'Cliente Inventado Dos'];
 $lista = [$rev('2026-12-16 09.00', [$flota, $rara]), $rev('2026-12-16 07.30', [$flota])];
 $r = revisar_avisos($lista, $r['estado'], t('2026-12-16 09:20'));
@@ -157,8 +157,30 @@ ok_c(count($r['correos']) === 1 && $mv['lista'] === 'revisar' && $mv['asunto'] =
 ok_c(str_contains($mv['texto'], 'La flota no cuadró con la línea TOTAL de Wizard (en MGA 07768, día 16DIC26)') && str_contains($mv['texto'], 'Un caso que el sitio todavía no conoce'), 'revisar: qué quedó y dónde, con los títulos fijos');
 ok_c(!str_contains($mv['texto'] . $mv['html'], 'Cliente Inventado') && !str_contains($mv['texto'], '999999'), 'revisar: no copia el texto suelto de WizLink');
 ok_c(revisar_avisos($lista, $r['estado'], t('2026-12-16 09:35'))['correos'] === [], 'revisar: una sola vez por corrida');
-$r2 = revisar_avisos(array_merge([$c('2026-12-16 10.15', ['resultado' => 'detuvo', 'casos' => [$flota]])], $lista), $r['estado'], t('2026-12-16 10:40'));
+$r2 = revisar_avisos(array_merge([$c('2026-12-16 10.15', ['resultado' => 'detuvo', 'casos' => [$flota], 'recibida' => $llega('2026-12-16 10.15')])], $lista), $r['estado'], t('2026-12-16 10:40'));
 ok_c(count($r2['correos']) === 1 && $r2['correos'][0]['clase'] === 'detenida' && $r2['correos'][0]['lista'] === 'serias', 'revisar: una detenida va a las serias, no también a revisar');
+
+// El 16-dic (2.3.0): con más de 50 corridas en revisar en los 8 días, las más viejas se olvidaban y volvían a salir, de 3
+// en 3 cada 15 minutos. Ahora nada del pasado: con 85 corridas en revisar, 8 revisiones seguidas mandan solo la que llegó.
+$horas = ['00.00', '03.00', '04.00', '07.30', '09.00', '10.15', '12.30', '15.00', '17.00', '18.00', '20.00', '22.00'];
+$semana = [];
+for ($dia = 15; $dia >= 9; $dia--) foreach (array_reverse($horas) as $hh) $semana[] = $rev(sprintf('2026-12-%02d %s', $dia, $hh), [$flota]);
+$hoy = array_merge([$rev('2026-12-16 09.00', [$flota])], $semana);
+$e = ['avisos_hasta' => t('2026-12-16 09:05'), 'revisadas' => array_map(fn($d) => $d['clave'], array_slice($semana, 0, 50))];   // el estado que dejó 2.3.0
+$enviados = [];
+foreach (['09:20', '09:35', '09:50', '10:05', '10:20', '10:35', '10:50', '11:05'] as $hh) {
+    $r = revisar_avisos($hoy, $e, t("2026-12-16 $hh"));
+    foreach ($r['correos'] as $m) $enviados[] = $m['asunto'];
+    $e = $r['estado'];
+}
+ok_c($enviados === ['WizLink: 1 en revisar en la corrida Operativa de las 9:00 a. m.'] && !isset($e['revisadas']), 'revisar: 85 corridas en revisar y 8 revisiones: solo la que llegó en el momento');
+$r = revisar_avisos(array_merge($hoy, [$rev('2026-12-14 12.30', [$flota], t('2026-12-16 11:10'))]), $e, t('2026-12-16 11:20'));
+ok_c($r['correos'] === [], 'revisar: un respaldo viejo que WizLink vuelve a mandar ahora no avisa (empezó hace más de 24 horas)');
+$r = revisar_avisos(array_merge($hoy, [$rev('2026-12-15 22.00', [$flota], t('2026-12-16 11:10'))]), $e, t('2026-12-16 11:20'));
+ok_c(($r['correos'][0]['asunto'] ?? '') === 'WizLink: 1 en revisar en la corrida Operativa de ayer, 10:00 p. m.', 'revisar: si no es de hoy, el asunto lleva el día');
+$r = revisar_avisos(array_merge([$rev('2026-12-16 10.15', [$flota], t('2026-12-16 11:30'))], $hoy), ['avisos_hasta' => t('2026-12-16 06:00')] + $e, t('2026-12-16 12:00'));
+$r2 = revisar_avisos(array_merge([$rev('2026-12-16 10.15', [$flota], t('2026-12-16 09:30'))], $hoy), ['avisos_hasta' => t('2026-12-16 06:00')] + $e, t('2026-12-16 12:00'));
+ok_c(count($r['correos']) === 1 && $r2['correos'] === [], 'revisar: si la revisión estuvo parada, solo lo que llegó en las últimas 2 horas');
 
 // ------------------------------------------------------------------ las direcciones (D1)
 ok_c(leer_destinos("uno@ejemplo.com\r\n dos@ejemplo.com ,UNO@ejemplo.com\n\n") === [['uno@ejemplo.com', 'dos@ejemplo.com'], ''], 'direcciones: una por línea o con comas, sin repetir');
