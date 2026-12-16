@@ -40,6 +40,13 @@ aquí un .zip con su carpeta completa.
   los textos que WizLink escribe; cualquier otro se cambia por «Revise el estado de la corrida automática directamente
   en WizLink». Aparte, «Sin corridas nuevas» si, según el horario, ya pasó lo que dura una corrida y una hora más sin
   que llegue ninguna que haya empezado a esa hora o después.
+- **Avisa por correo** (Iván, 16-dic: A1, B1, C1, D1) a quien esté en «Avisos» (hasta 5 direcciones): cuando, según el
+  horario, una corrida no llegó (la misma regla de «Sin corridas nuevas»), con un recordatorio cada 4 horas mientras no
+  llegue ninguna y otro correo cuando vuelven a llegar (con las que se perdieron); y cuando la corrida más nueva trae a la
+  corrida automática en pausa. Lo revisa una tarea programada de Hostinger cada 15 minutos (`lib/tarea_avisos.php`) y
+  sale de un buzón de bytopo.net por SMTP con TLS (`lib/correo.php`), sin ningún servicio externo. Si un correo no sale,
+  lo intenta otra vez como máximo una vez por hora. Los correos no llevan datos de clientes: solo horas y tipos de
+  corrida. «Avisos» dice si la tarea programada dejó de correr, tiene «Enviar correo de prueba» y los últimos correos.
 - **Se instala** en el teléfono como app desde Chrome (⋮ › Instalar app). No tiene service worker: no guarda nada en el
   teléfono.
 
@@ -83,11 +90,18 @@ Nunca ofrece configurar otra app por su cuenta, porque cualquiera que supiera la
   | `estado/codigo_alta.txt` | El código para crear el acceso; existe solo mientras no hay acceso |
   | `estado/totp.json` | El secreto de la app de autenticación |
   | `estado/llave.json` | La huella de la llave de subida |
+  | `estado/correo.json` | El buzón que manda los avisos, su contraseña y las direcciones que los reciben (se escriben en «Avisos»; la contraseña nunca se vuelve a mostrar) |
+  | `estado/avisos.json` | Lo que ya se avisó (el corte abierto, la última pausa avisada) y los últimos 30 correos, sin contraseñas |
   | `estado/` (lo demás) | Los intentos, los bloqueos y las sesiones |
   | `corridas/` | Las corridas recibidas, por mes |
   | `registro/` | La bitácora del sitio, un archivo por mes, con fecha y hora UTC |
-  | `config.php` (opcional) | Solo para guardar otro número de días: `<?php return ['dias_guardar' => 5];` (de 1 a 7) |
+  | `config.php` (opcional) | Otro número de días: `<?php return ['dias_guardar' => 5];` (de 1 a 7). Otro servidor de correo: `'smtp_servidor'` y `'smtp_puerto'` (si no, `smtp.hostinger.com`, 465) |
 
+- **Los avisos por correo** (una sola vez):
+  1. hPanel › **Correos** › bytopo.net: crear el buzón que envía (por ejemplo `avisos@bytopo.net`), con su contraseña.
+  2. hPanel › wizlink.bytopo.net › **Avanzado** › **Cron Jobs**: tipo **PHP**, el archivo
+     `domains/wizlink.bytopo.net/public_html/lib/tarea_avisos.php`, cada 15 minutos (`*/15 * * * *`).
+  3. En el sitio, «Avisos»: las direcciones que reciben, el buzón y su contraseña, y «Enviar correo de prueba».
 - **Límites de PHP** (hPanel › Avanzado › Configuración de PHP): `post_max_size` y `upload_max_filesize` de 70M o más, para
   corridas de hasta 64 MB comprimidas, y `max_execution_time` de 300. La extensión `zip` encendida (sin ella, el sitio
   guarda y deja bajar las corridas, pero no las abre). Sin CDN.
@@ -136,11 +150,12 @@ sirviéndole a esa versión.
 | `tendencias.php`, `problemas.php` | «Tendencias» y «Problemas» |
 | `entrar.php`, `salir.php` | La entrada en dos pasos (y crear el acceso la primera vez) y la salida |
 | `corrida.php`, `archivo.php`, `bajar.php` | Una corrida, un archivo y el .zip completo |
+| `avisos.php` | Los avisos por correo: quién los recibe, el buzón que los manda, el correo de prueba y los últimos correos |
 | `llave.php` | La llave de subida: confirmar la que registró WizLink, el código para WizLink o una llave para pegar a mano |
 | `api/subir.php`, `api/registrar.php` | Donde sube WizLink, y donde registra su llave (que espera la confirmación) |
-| `lib/` | El código común (no se sirve): base, sesión, acceso (usuario y contraseña), código de la app, almacén, el horario y los turnos del día, la lectura y explicación del diagnóstico, los problemas juntados y el marco de las páginas |
+| `lib/` | El código común (no se sirve): base, sesión, acceso (usuario y contraseña), código de la app, almacén, el horario y los turnos del día, la lectura y explicación del diagnóstico, los problemas juntados, los avisos por correo (`avisos.php`, `correo.php` y la tarea programada `tarea_avisos.php`) y el marco de las páginas |
 | `assets/` | Estilos, iconos y los scripts del código QR y de «Copiar». `qrcode.js` es de Kazuhiko Arase (licencia MIT) |
-| `pruebas/` | La prueba de punta a punta, las comprobaciones sin servidor (`avisos.php`, `explicar.php`) y la corrida inventada que usan (no se sirve) |
+| `pruebas/` | La prueba de punta a punta, las comprobaciones sin servidor (`avisos.php`, `explicar.php`, `avisos_correo.php` con su servidor SMTP de prueba `smtp_prueba.php`, que solo escucha en 127.0.0.1 y no manda nada) y la corrida inventada que usan (no se sirve) |
 
 ## Probar en una computadora
 Con Apache (`AllowOverride All`, `mod_rewrite`, `mod_headers`, `mod_ssl`) y PHP 8.3 con las extensiones `zip` y
@@ -158,7 +173,7 @@ sesiones abiertas y que un `totp.json` dañado detenga la entrada), la llave, ca
 trampa, huella, no es .zip, `../` adentro, y que muchas llaves equivocadas no bloqueen la correcta), que la misma corrida
 con otra huella no reemplace a la guardada, la corrida «(2)», que una falla al guardar no deje nada a medias, la limpieza
 (el .zip a los 7 días, el registro al año), el registro por mes, la explicación de una corrida inventada en las tres
-pestañas, el paso de los registros de antes al formato nuevo, el panel del horario, el aviso de la pausa (y `pruebas/avisos.php`, el de las corridas atrasadas; `pruebas/explicar.php`, la lectura del diagnóstico, los casos conocidos y los turnos), lo que no se debe servir (`.git`, `lib/`, `pruebas/`, `.md`) y los encabezados de seguridad.
+pestañas, el paso de los registros de antes al formato nuevo, el panel del horario, el aviso de la pausa (y `pruebas/avisos.php`, el de las corridas atrasadas; `pruebas/explicar.php`, la lectura del diagnóstico, los casos conocidos y los turnos; `pruebas/avisos_correo.php`, qué correo toca en cada momento, su texto, el envío por SMTP y que no insista si no sale), la página «Avisos» (direcciones, buzón sin volver a mostrar la contraseña, la prueba y la tarea programada), lo que no se debe servir (`.git`, `lib/`, `pruebas/`, `.md`) y los encabezados de seguridad.
 
 ## Cómo se revisa cada cambio
 Por pull request a `main`, con los chequeos de GitHub (`safety-checks` y `claude-review`) en verde; Iván lo fusiona.

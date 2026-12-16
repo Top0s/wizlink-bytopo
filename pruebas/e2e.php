@@ -99,7 +99,7 @@ foreach (['/', '/tendencias.php', '/problemas.php', '/corrida.php?c=2026-11-19_0
     $x = pedir('GET', $r, ['sin_cookies' => true]);
     ok($x['codigo'] === 302 && str_contains($x['cab'], 'Location: /entrar.php'), "sin entrar, $r manda a la entrada ({$x['codigo']})");
 }
-foreach (['/.git/config', '/.git/HEAD', '/.git', '/.git%2Fconfig', '/%2egit/config', '//.git/config', '/x/../.git/config', '/lib/base.php', '/lib/horario.php', '/lib/', '/README.md', '/.htaccess', '/assets/', '/api/'] as $r) {
+foreach (['/.git/config', '/.git/HEAD', '/.git', '/.git%2Fconfig', '/%2egit/config', '//.git/config', '/x/../.git/config', '/lib/base.php', '/lib/horario.php', '/lib/tarea_avisos.php', '/lib/correo.php', '/lib/', '/README.md', '/.htaccess', '/assets/', '/api/'] as $r) {
     $x = pedir('GET', $r, ['sin_cookies' => true]);
     ok(in_array($x['codigo'], [403, 404], true), "oculto: $r ({$x['codigo']})");
     ok(!str_contains($x['cuerpo'], 'repositoryformatversion') && !str_contains($x['cuerpo'], '<?php'), "oculto: $r no muestra contenido");
@@ -178,6 +178,39 @@ ok(substr_count($pr['cuerpo'], '<li class="cj-') === 4 && str_contains($pr['cuer
 $te = pedir('GET', '/tendencias.php');
 ok($te['codigo'] === 200 && str_contains($te['cuerpo'], 'Duración real, Operativa') && str_contains($te['cuerpo'], 'Todavía no hay corridas con duración'), 'tendencias: se abre aun sin corridas');
 ok(str_contains($l['cuerpo'], 'Todavía no hay llave de subida'), 'avisa que falta la llave');
+
+// ------------------------------------------------------------------ «Avisos» por correo (Iván, 16-dic: D1)
+// En la copia, el correo nunca sale de esta computadora: un servidor SMTP que no existe (127.0.0.1, puerto 9)
+if (!is_file($privado . '/config.php')) { file_put_contents($privado . '/config.php', "<?php return ['smtp_servidor' => 'localhost', 'smtp_puerto' => 9];\n"); @chown($privado . '/config.php', 'www-data'); }
+$av = pedir('GET', '/avisos.php');
+ok($av['codigo'] === 200 && str_contains($av['cuerpo'], 'href="/avisos.php" aria-current="page">Avisos</a>') && str_contains($l['cuerpo'], 'href="/avisos.php">Avisos</a>'), 'avisos: se abre, con su pestaña en la barra');
+ok(str_contains($av['cuerpo'], 'Los avisos todavía no salen') && str_contains($av['cuerpo'], 'Todavía no ha salido ninguno'), 'avisos: sin buzón, dice que todavía no salen');
+$postAv = fn(array $campos) => pedir('POST', '/avisos.php', ['cuerpo' => http_build_query($campos + ['ficha' => ficha_de(pedir('GET', '/avisos.php')['cuerpo'])]), 'cabeceras' => $origen]);
+$r = pedir('POST', '/avisos.php', ['cuerpo' => http_build_query(['ficha' => 'mala', 'que' => 'destinos', 'destinos' => 'x@ejemplo.com']), 'cabeceras' => $origen]);
+ok(str_contains($r['cuerpo'], 'venció') && !is_file($privado . '/estado/correo.json'), 'avisos: sin la ficha no se guarda nada');
+$r = $postAv(['que' => 'destinos', 'destinos' => "uno@ejemplo.com\nesto no"]);
+ok(str_contains($r['cuerpo'], 'Esta dirección no es válida: esto no'), 'avisos: una dirección mal escrita no se guarda');
+$r = $postAv(['que' => 'destinos', 'destinos' => "uno@ejemplo.com\r\ndos@ejemplo.com"]);
+ok(str_contains($r['cuerpo'], 'Direcciones guardadas.') && str_contains($r['cuerpo'], "uno@ejemplo.com\ndos@ejemplo.com</textarea>"), 'avisos: guarda las direcciones');
+$r = $postAv(['que' => 'buzon', 'buzon' => 'avisos@ejemplo.com', 'clave' => '']);
+ok(str_contains($r['cuerpo'], 'Escriba la contraseña del buzón'), 'avisos: el buzón la primera vez pide su contraseña');
+$claveBuzon = 'buzon-inventado-' . bin2hex(random_bytes(4));
+$r = $postAv(['que' => 'buzon', 'buzon' => 'avisos@ejemplo.com', 'clave' => $claveBuzon]);
+ok(str_contains($r['cuerpo'], 'Buzón guardado') && !str_contains($r['cuerpo'], $claveBuzon) && str_contains($r['cuerpo'], 'Guardada · escriba solo para cambiarla'), 'avisos: guarda el buzón y no vuelve a mostrar la contraseña');
+clearstatcache();
+ok((fileperms($privado . '/estado/correo.json') & 0077) === 0, 'avisos: correo.json solo lo lee el sitio (0600)');
+$bit = implode('', array_map('file_get_contents', glob($privado . '/registro/*.log') ?: []));
+ok(str_contains($bit, 'avisos: buzón guardado con su contraseña') && !str_contains($bit, $claveBuzon), 'avisos: la bitácora no lleva la contraseña');
+$r = $postAv(['que' => 'buzon', 'buzon' => 'avisos@ejemplo.com', 'clave' => '']);
+ok(str_contains($r['cuerpo'], 'Buzón guardado') && str_contains((string)file_get_contents($privado . '/estado/correo.json'), $claveBuzon), 'avisos: sin escribir la contraseña, se queda la guardada');
+$r = $postAv(['que' => 'prueba', 'destinos' => "uno@ejemplo.com\ndos@ejemplo.com"]);
+ok(str_contains($r['cuerpo'], 'El correo de prueba no salió.') && str_contains($r['cuerpo'], 'No salió') && !str_contains($r['cuerpo'], $claveBuzon), 'avisos: la prueba sin servidor de correo dice que no salió (sin mostrar la contraseña)');
+$r = $postAv(['que' => 'prueba', 'destinos' => "uno@ejemplo.com\ndos@ejemplo.com"]);
+ok(str_contains($r['cuerpo'], 'Espere un minuto'), 'avisos: una prueba por minuto');
+ok(str_contains($r['cuerpo'], 'La revisión automática todavía no ha corrido'), 'avisos: avisa que falta la tarea programada');
+$tarea = shell_exec('runuser -u www-data -- php ' . escapeshellarg(dirname(__DIR__) . '/lib/tarea_avisos.php') . ' 2>&1');
+ok(str_contains((string)$tarea, 'avisos: revisión hecha'), 'avisos: la tarea programada corre desde la línea de comandos (' . trim((string)$tarea) . ')');
+ok(str_contains(pedir('GET', '/avisos.php')['cuerpo'], 'Todo en orden.'), 'avisos: con la tarea corriendo, todo en orden');
 
 // ------------------------------------------------------------------ la llave de subida
 $pl = pedir('GET', '/llave.php');
