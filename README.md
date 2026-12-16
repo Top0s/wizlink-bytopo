@@ -48,6 +48,8 @@ aquí un .zip con su carpeta completa.
     las palabras fijas de los casos conocidos); y cuando la corrida más nueva trae a la corrida automática en pausa.
   - **Cualquier revisar:** un correo por cada corrida que termina con algo en revisar, con los casos conocidos y dónde;
     solo a esta lista.
+  - Detenidas y «revisar» avisan **solo lo que llega en el momento** (Iván, 16-dic): una corrida que llegó al sitio desde
+    la revisión anterior (en las últimas 2 horas) y que empezó hace menos de 24 horas. Nunca correos de corridas viejas.
   - Cada correo lleva las corridas del día (cuáles salieron bien y cuáles no, con su inicio y fin) y **ningún enlace**
     (solo Iván entra al sitio). Está armado con tablas (diseño E1, «Banda de alerta») para que Outlook lo muestre bien.
   - Lo revisa una tarea programada de Hostinger cada 15 minutos (`lib/tarea_avisos.php`) y sale de un buzón de
