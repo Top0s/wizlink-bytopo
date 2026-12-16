@@ -40,13 +40,20 @@ aquí un .zip con su carpeta completa.
   los textos que WizLink escribe; cualquier otro se cambia por «Revise el estado de la corrida automática directamente
   en WizLink». Aparte, «Sin corridas nuevas» si, según el horario, ya pasó lo que dura una corrida y una hora más sin
   que llegue ninguna que haya empezado a esa hora o después.
-- **Avisa por correo** (Iván, 16-dic: A1, B1, C1, D1) a quien esté en «Avisos» (hasta 5 direcciones): cuando, según el
-  horario, una corrida no llegó (la misma regla de «Sin corridas nuevas»), con un recordatorio cada 4 horas mientras no
-  llegue ninguna y otro correo cuando vuelven a llegar (con las que se perdieron); y cuando la corrida más nueva trae a la
-  corrida automática en pausa. Lo revisa una tarea programada de Hostinger cada 15 minutos (`lib/tarea_avisos.php`) y
-  sale de un buzón de bytopo.net por SMTP con TLS (`lib/correo.php`), sin ningún servicio externo. Si un correo no sale,
-  lo intenta otra vez como máximo una vez por hora. Los correos no llevan datos de clientes: solo horas y tipos de
-  corrida. «Avisos» dice si la tarea programada dejó de correr, tiene «Enviar correo de prueba» y los últimos correos.
+- **Avisa por correo** (Iván, 16-dic: A1, B1, C1, D1; 2.3.0) a dos listas de «Avisos», cada una de hasta 5
+  direcciones, que se agregan o se quitan una por una, cada una con su botón «Enviar prueba».
+  - **Alertas serias:** cuando, según el horario, una corrida no llegó (la misma regla de «Sin corridas nuevas»), con un
+    recordatorio cada 4 horas mientras no llegue ninguna y otro correo cuando vuelven a llegar (con las que se
+    perdieron); cuando una corrida llega detenida («Se detuvo»; una vez por corrida, con qué pasó y qué hacer solo en
+    las palabras fijas de los casos conocidos); y cuando la corrida más nueva trae a la corrida automática en pausa.
+  - **Cualquier revisar:** un correo por cada corrida que termina con algo en revisar, con los casos conocidos y dónde;
+    solo a esta lista.
+  - Cada correo lleva las corridas del día (cuáles salieron bien y cuáles no, con su inicio y fin) y **ningún enlace**
+    (solo Iván entra al sitio). Está armado con tablas (diseño E1, «Banda de alerta») para que Outlook lo muestre bien.
+  - Lo revisa una tarea programada de Hostinger cada 15 minutos (`lib/tarea_avisos.php`) y sale de un buzón de
+    bytopo.net por SMTP con TLS (`lib/correo.php`), sin ningún servicio externo. Si un correo no sale, lo intenta otra
+    vez como máximo una vez por hora. Los correos no llevan datos de clientes: solo horas, tipos de corrida y los textos
+    fijos de los casos conocidos. «Avisos» dice si la tarea programada dejó de correr y muestra los últimos correos.
 - **Se instala** en el teléfono como app desde Chrome (⋮ › Instalar app). No tiene service worker: no guarda nada en el
   teléfono.
 
@@ -98,10 +105,11 @@ Nunca ofrece configurar otra app por su cuenta, porque cualquiera que supiera la
   | `config.php` (opcional) | Otro número de días: `<?php return ['dias_guardar' => 5];` (de 1 a 7). Otro servidor de correo: `'smtp_servidor'` y `'smtp_puerto'` (si no, `smtp.hostinger.com`, 465) |
 
 - **Los avisos por correo** (una sola vez):
-  1. hPanel › **Correos** › bytopo.net: crear el buzón que envía (por ejemplo `avisos@bytopo.net`), con su contraseña.
-  2. hPanel › wizlink.bytopo.net › **Avanzado** › **Cron Jobs**: tipo **PHP**, el archivo
-     `domains/wizlink.bytopo.net/public_html/lib/tarea_avisos.php`, cada 15 minutos (`*/15 * * * *`).
-  3. En el sitio, «Avisos»: las direcciones que reciben, el buzón y su contraseña, y «Enviar correo de prueba».
+  1. hPanel › **Correos** › bytopo.net: crear el buzón que envía (en uso: `wizlink@bytopo.net`), con su contraseña.
+  2. hPanel › wizlink.bytopo.net › **Avanzado** › **Cron Jobs**: tipo **Custom**, el comando
+     `/opt/alt/php83/usr/bin/php /home/<usuario>/domains/wizlink.bytopo.net/public_html/lib/tarea_avisos.php`, cada 15
+     minutos (`*/15 * * * *`).
+  3. En el sitio, «Avisos»: el buzón y su contraseña, «Agregar» las direcciones de cada lista y «Enviar prueba» en cada una.
 - **Límites de PHP** (hPanel › Avanzado › Configuración de PHP): `post_max_size` y `upload_max_filesize` de 70M o más, para
   corridas de hasta 64 MB comprimidas, y `max_execution_time` de 300. La extensión `zip` encendida (sin ella, el sitio
   guarda y deja bajar las corridas, pero no las abre). Sin CDN.
@@ -173,7 +181,7 @@ sesiones abiertas y que un `totp.json` dañado detenga la entrada), la llave, ca
 trampa, huella, no es .zip, `../` adentro, y que muchas llaves equivocadas no bloqueen la correcta), que la misma corrida
 con otra huella no reemplace a la guardada, la corrida «(2)», que una falla al guardar no deje nada a medias, la limpieza
 (el .zip a los 7 días, el registro al año), el registro por mes, la explicación de una corrida inventada en las tres
-pestañas, el paso de los registros de antes al formato nuevo, el panel del horario, el aviso de la pausa (y `pruebas/avisos.php`, el de las corridas atrasadas; `pruebas/explicar.php`, la lectura del diagnóstico, los casos conocidos y los turnos; `pruebas/avisos_correo.php`, qué correo toca en cada momento, su texto, el envío por SMTP y que no insista si no sale), la página «Avisos» (direcciones, buzón sin volver a mostrar la contraseña, la prueba y la tarea programada), lo que no se debe servir (`.git`, `lib/`, `pruebas/`, `.md`) y los encabezados de seguridad.
+pestañas, el paso de los registros de antes al formato nuevo, el panel del horario, el aviso de la pausa (y `pruebas/avisos.php`, el de las corridas atrasadas; `pruebas/explicar.php`, la lectura del diagnóstico, los casos conocidos y los turnos; `pruebas/avisos_correo.php`, qué correo toca en cada momento, su texto, el envío por SMTP y que no insista si no sale), la página «Avisos» (agregar y quitar en cada lista, máximo 5, sin repetir, buzón sin volver a mostrar la contraseña, la prueba a cada dirección y la tarea programada), lo que no se debe servir (`.git`, `lib/`, `pruebas/`, `.md`) y los encabezados de seguridad.
 
 ## Cómo se revisa cada cambio
 Por pull request a `main`, con los chequeos de GitHub (`safety-checks` y `claude-review`) en verde; Iván lo fusiona.

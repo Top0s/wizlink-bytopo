@@ -15,20 +15,45 @@ exigir_sesion();
 $error = '';
 $hecho = '';
 $c = config_correo();
-$textoDestinos = implode("\n", $c['destinos']);
+/** Las dos listas (Iván, 16-dic): las alertas serias y, aparte, cualquier corrida con algo en revisar. */
+const LISTAS_AVISOS = ['serias' => ['destinos', 'Alertas serias'], 'revisar' => ['destinos_revisar', 'Cualquier revisar']];
+$escrito = ['serias' => '', 'revisar' => ''];   // lo que se escribió en «Agregar» si no se pudo agregar
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     $que = (string)($_POST['que'] ?? '');
+    $lista = (string)($_POST['lista'] ?? '');
+    $correo = trim(mb_substr((string)($_POST['correo'] ?? ''), 0, 300));
     if (!peticion_valida($_POST['ficha'] ?? null)) {
         $error = 'La página venció. Vuelva a intentarlo.';
-    } elseif ($que === 'destinos') {
-        $textoDestinos = mb_substr((string)($_POST['destinos'] ?? ''), 0, 2000);
-        [$l, $error] = leer_destinos($textoDestinos);
-        if ($error === '') {
-            $c['destinos'] = $l;
+    } elseif (($que === 'agregar' || $que === 'quitar') && !isset(LISTAS_AVISOS[$lista])) {
+        $error = 'No se reconoce la lista.';
+    } elseif ($que === 'agregar') {
+        [$campo, $nombre] = LISTAS_AVISOS[$lista];
+        $minus = array_map('strtolower', $c[$campo]);
+        if ($correo === '') {
+            $error = $nombre . ': escriba la dirección que quiere agregar.';
+        } elseif (!correo_valido($correo)) {
+            $error = $nombre . ': esta dirección no es válida: ' . $correo;
+            $escrito[$lista] = $correo;
+        } elseif (in_array(strtolower($correo), $minus, true)) {
+            $error = $nombre . ': esa dirección ya está en la lista.';
+        } elseif (count($c[$campo]) >= MAXIMO_DESTINOS) {
+            $error = $nombre . ': la lista ya tiene ' . MAXIMO_DESTINOS . ' direcciones, el máximo. Quite una antes de agregar otra.';
+        } else {
+            $c[$campo][] = $correo;
             guardar_config_correo($c);
-            $textoDestinos = implode("\n", $l);
-            registrar('avisos: direcciones guardadas (' . count($l) . ')');
-            $hecho = count($l) === 0 ? 'Direcciones borradas: no se mandarán avisos.' : 'Direcciones guardadas.';
+            registrar('avisos: dirección agregada a ' . $lista . ' (' . count($c[$campo]) . ')');
+            $hecho = $nombre . ': dirección agregada. Use «Enviar prueba» para confirmar que le llega.';
+        }
+    } elseif ($que === 'quitar') {
+        [$campo, $nombre] = LISTAS_AVISOS[$lista];
+        $antes = count($c[$campo]);
+        $c[$campo] = array_values(array_filter($c[$campo], fn($d) => strcasecmp($d, $correo) !== 0));
+        if (count($c[$campo]) === $antes) {
+            $error = $nombre . ': esa dirección ya no estaba en la lista.';
+        } else {
+            guardar_config_correo($c);
+            registrar('avisos: dirección quitada de ' . $lista . ' (' . count($c[$campo]) . ')');
+            $hecho = $nombre . ': dirección quitada' . (count($c[$campo]) === 0 ? '. Esta lista ya no recibe nada.' : '.');
         }
     } elseif ($que === 'buzon') {
         $buzon = trim((string)($_POST['buzon'] ?? ''));
@@ -44,24 +69,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             if ($clave !== '') $c['clave'] = $clave;
             guardar_config_correo($c);
             registrar('avisos: buzón guardado' . ($clave !== '' ? ' con su contraseña' : ''));
-            $hecho = 'Buzón guardado. Use «Enviar correo de prueba» para confirmar que funciona.';
+            $hecho = 'Buzón guardado. Use «Enviar prueba» junto a una dirección para confirmar que funciona.';
         }
     } elseif ($que === 'prueba') {
-        // Lo que está escrito en la lista se guarda antes de probar, para no probar con otras direcciones
-        $textoDestinos = mb_substr((string)($_POST['destinos'] ?? $textoDestinos), 0, 2000);
-        [$l, $e] = leer_destinos($textoDestinos);
-        if ($e === '' && $l !== $c['destinos']) { $c['destinos'] = $l; guardar_config_correo($c); registrar('avisos: direcciones guardadas (' . count($l) . ')'); }
-        if ($e !== '') {
-            $error = $e;
-        } else try {
-            $e = enviar_prueba(time());
+        try {
+            $e = enviar_prueba(time(), null, $correo);
         } catch (Throwable $t) {
             $e = 'El sitio está ocupado. Vuelva a intentarlo en un momento.';
         }
-        if ($error !== '') {
-            // ya dice el motivo
-        } elseif ($e === '') $hecho = 'Correo de prueba enviado a ' . (count($c['destinos']) === 1 ? '1 dirección' : count($c['destinos']) . ' direcciones') . '. Revise la bandeja de entrada (y la de correo no deseado).';
-        else $error = 'El correo de prueba no salió. ' . $e;
+        if ($e === '') $hecho = 'Correo de prueba enviado a ' . $correo . '. Revise esa bandeja de entrada (y la de correo no deseado).';
+        else $error = 'El correo de prueba a ' . $correo . ' no salió. ' . $e;
     }
 }
 $estado = estado_avisos();
@@ -69,7 +86,7 @@ $ahora = time();
 
 abrir_pagina('Avisos', true, 'avisos');
 echo '<h1>Avisos por correo</h1>
-<p class="ayuda">El sitio revisa cada 15 minutos. Manda un correo cuando una corrida del horario no llega (pasó lo que dura y una hora más) o cuando WizLink reporta la corrida automática en pausa; un recordatorio cada ' . AVISO_RECORDATORIO_HORAS . ' horas mientras no llegue ninguna, y otro cuando las corridas vuelven a llegar.</p>';
+<p class="ayuda">El sitio revisa cada 15 minutos. Hay dos listas: una para las alertas serias y otra, aparte, para cualquier corrida que llega con algo en revisar. Cada dirección tiene su botón para enviarle una prueba.</p>';
 if ($error !== '') echo aviso('error', '<p>' . h($error) . '</p>');
 if ($hecho !== '') echo aviso('exito', '<p>' . h($hecho) . '</p>');
 
@@ -85,7 +102,7 @@ if ($falta !== '') {
 } elseif ($ahora - $revision > AVISO_REVISION_VIEJA_MINUTOS * 60) {
     echo aviso('error', '<p><strong>La revisión automática se detuvo.</strong> La última fue ' . h(cuando_corto($revision, $ahora)) . ' Revise la tarea programada en hPanel › Avanzado › Cron Jobs.</p>');
 } elseif ((int)($estado['ultimo_fallo'] ?? 0) > 0) {
-    echo aviso('error', '<p><strong>El último aviso no salió.</strong> Se vuelve a intentar cada hora. Revise el buzón y su contraseña, y use «Enviar correo de prueba».</p>');
+    echo aviso('error', '<p><strong>El último aviso no salió.</strong> Se vuelve a intentar cada hora. Revise el buzón y su contraseña, y use «Enviar prueba» junto a una dirección.</p>');
 } else {
     echo aviso('exito', '<p><strong>Todo en orden.</strong> La última revisión fue ' . h(cuando_corto($revision, $ahora))
         . ($ultimoEnviado !== null ? '. El último aviso salió ' . h(cuando_corto($ultimoEnviado, $ahora)) : '') . '</p>');   // termina en «m.»
@@ -93,16 +110,45 @@ if ($falta !== '') {
 
 // ---------------------------------------------------------------- quién recibe
 $ficha = h(ficha());
-echo '<h2>Quién recibe los avisos</h2>
-<form method="post" class="formulario formulario-ancho">
+$ayudas = [
+    'serias' => 'Cuando una corrida no llega (pasó lo que dura y una hora más), con un recordatorio cada ' . AVISO_RECORDATORIO_HORAS . ' horas y otro cuando vuelven a llegar; cuando una corrida se detiene; y cuando WizLink reporta la corrida automática en pausa.',
+    'revisar' => 'Un correo por cada corrida que termina con algo en revisar, con qué quedó y dónde. Solo a esta lista.',
+];
+echo '<h2>Quién recibe los avisos</h2>';
+foreach (LISTAS_AVISOS as $lista => [$campo, $nombre]) {
+    $n = count($c[$campo]);
+    echo '<section class="lista-avisos" aria-labelledby="titulo-' . $lista . '">
+  <h3 id="titulo-' . $lista . '">' . h($nombre) . ' <span class="cuenta-lista">' . $n . ' de ' . MAXIMO_DESTINOS . '</span></h3>
+  <p class="ayuda nota-lista">' . h($ayudas[$lista]) . '</p>';
+    if ($n === 0) {
+        echo '<p class="lista-vacia"><span class="simbolo" aria-hidden="true">i</span>Ninguna dirección: esta lista no recibe nada.</p>';
+    } else {
+        echo '<ul class="correos">';
+        foreach ($c[$campo] as $d) {
+            $dh = h($d);
+            echo '<li><span class="correo-dir">' . $dh . '</span><span class="correo-botones">'
+                . '<form method="post"><input type="hidden" name="ficha" value="' . $ficha . '"><input type="hidden" name="que" value="prueba"><input type="hidden" name="correo" value="' . $dh . '">'
+                . '<button type="submit" class="boton boton-secundario boton-chico" aria-label="Enviar prueba a ' . $dh . '">Enviar prueba</button></form>'
+                . '<form method="post"><input type="hidden" name="ficha" value="' . $ficha . '"><input type="hidden" name="que" value="quitar"><input type="hidden" name="lista" value="' . $lista . '"><input type="hidden" name="correo" value="' . $dh . '">'
+                . '<button type="submit" class="boton boton-quitar boton-chico" aria-label="Quitar ' . $dh . ' de ' . h($nombre) . '"><span aria-hidden="true">✕ </span>Quitar</button></form>'
+                . '</span></li>';
+        }
+        echo '</ul>';
+    }
+    if ($n < MAXIMO_DESTINOS) {
+        echo '<form method="post" class="agregar-correo">
   <input type="hidden" name="ficha" value="' . $ficha . '">
-  <label for="destinos">Direcciones de correo, una por línea (hasta ' . MAXIMO_DESTINOS . ')</label>
-  <textarea id="destinos" name="destinos" rows="4" spellcheck="false" autocomplete="off">' . h($textoDestinos) . '</textarea>
-  <div class="botones">
-    <button type="submit" class="boton" name="que" value="destinos">Guardar</button>
-    <button type="submit" class="boton boton-secundario" name="que" value="prueba" formnovalidate>Enviar correo de prueba</button>
-  </div>
+  <input type="hidden" name="que" value="agregar">
+  <input type="hidden" name="lista" value="' . $lista . '">
+  <label for="agregar-' . $lista . '">Agregar una dirección a ' . h($nombre) . '</label>
+  <span class="agregar-fila"><input id="agregar-' . $lista . '" name="correo" type="email" required spellcheck="false" autocomplete="off" placeholder="nombre@empresa.com" value="' . h($escrito[$lista]) . '">'
+            . '<button type="submit" class="boton"><span aria-hidden="true">+ </span>Agregar</button></span>
 </form>';
+    } else {
+        echo '<p class="ayuda">La lista tiene el máximo de ' . MAXIMO_DESTINOS . ' direcciones. Quite una para agregar otra.</p>';
+    }
+    echo '</section>';
+}
 
 // ---------------------------------------------------------------- el buzón
 echo '<h2>Buzón que envía</h2>

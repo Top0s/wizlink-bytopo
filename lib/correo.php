@@ -8,21 +8,25 @@
 //   - El servidor SMTP se puede cambiar en wizlink-private/config.php ('smtp_servidor', 'smtp_puerto'); 'smtp_ca' es solo
 //     para la copia de prueba (el certificado inventado del servidor SMTP de prueba). Siempre con TLS y el certificado
 //     revisado: nunca sin cifrar.
-//   - Los correos no llevan datos de clientes: solo horas, tipos de corrida y los textos fijos de WizLink.
+//   - Los correos no llevan datos de clientes (solo horas, tipos de corrida y los textos fijos de WizLink) ni enlaces:
+//     solo Iván entra al sitio (16-dic).
 
 declare(strict_types=1);
 
 require_once __DIR__ . '/base.php';
 
 const MAXIMO_DESTINOS = 5;
-const SITIO_URL = 'https://wizlink.bytopo.net/';
 
 function archivo_correo(): string
 {
     return carpeta('estado') . '/correo.json';
 }
 
-/** Lo guardado: ['buzon' => '', 'clave' => '', 'destinos' => []]. */
+/**
+ * Lo guardado: ['buzon' => '', 'clave' => '', 'destinos' => [], 'destinos_revisar' => []]. Dos listas (Iván, 16-dic):
+ * 'destinos' recibe las alertas serias (no llegó, se detuvo, en pausa) y 'destinos_revisar', cualquier corrida con algo
+ * en revisar.
+ */
 function config_correo(): array
 {
     $c = leer_json(archivo_correo()) ?? [];
@@ -30,12 +34,14 @@ function config_correo(): array
         'buzon' => is_string($c['buzon'] ?? null) ? $c['buzon'] : '',
         'clave' => is_string($c['clave'] ?? null) ? $c['clave'] : '',
         'destinos' => array_values(array_filter(is_array($c['destinos'] ?? null) ? $c['destinos'] : [], 'correo_valido')),
+        'destinos_revisar' => array_values(array_filter(is_array($c['destinos_revisar'] ?? null) ? $c['destinos_revisar'] : [], 'correo_valido')),
     ];
 }
 
 function guardar_config_correo(array $c): void
 {
-    escribir_json(archivo_correo(), ['buzon' => $c['buzon'], 'clave' => $c['clave'], 'destinos' => array_values($c['destinos'])]);
+    escribir_json(archivo_correo(), ['buzon' => $c['buzon'], 'clave' => $c['clave'], 'destinos' => array_values($c['destinos']),
+        'destinos_revisar' => array_values($c['destinos_revisar'] ?? [])]);
 }
 
 /** Una dirección de correo bien escrita, sin saltos de línea ni nada que pueda colarse en los encabezados. */
@@ -61,11 +67,19 @@ function leer_destinos(string $texto): array
     return [$l, ''];
 }
 
+/** Todas las direcciones de las dos listas, sin repetir (para el correo de prueba). */
+function todos_los_destinos(array $c): array
+{
+    $l = [];
+    foreach (array_merge($c['destinos'], $c['destinos_revisar'] ?? []) as $d) if (!in_array(strtolower($d), array_map('strtolower', $l), true)) $l[] = $d;
+    return $l;
+}
+
 /** Lo que falta para poder mandar: '' si está todo. */
 function falta_para_enviar(array $c): string
 {
     if ($c['buzon'] === '' || $c['clave'] === '') return 'Falta el buzón que envía o su contraseña.';
-    if (count($c['destinos']) === 0) return 'Falta al menos una dirección que reciba los avisos.';
+    if (count($c['destinos']) === 0 && count($c['destinos_revisar'] ?? []) === 0) return 'Falta al menos una dirección que reciba los avisos.';
     return '';
 }
 
