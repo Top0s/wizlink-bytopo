@@ -46,12 +46,32 @@ if (($argv[1] ?? '') === '--copia') {
     ejecutar_revision($t('2026-12-16 13:05'), $enviar);
     $res[] = array_count_values($mandados)['pausa'] === 1;                            // 8: la pausa, una sola vez por corrida
     $falla = 'no';
-    $res[] = enviar_prueba($t('2026-12-16 13:10'), $enviar) === 'no';                 // 9: la prueba dice por qué no salió
-    $res[] = enviar_prueba($t('2026-12-16 13:10'), $enviar) === 'Espere un minuto antes de enviar otra prueba.';   // 10: una por minuto
+    $res[] = enviar_prueba($t('2026-12-16 13:10'), $enviar, 'uno@ejemplo.com') === 'no';   // 9: la prueba dice por qué no salió
+    $res[] = enviar_prueba($t('2026-12-16 13:10'), $enviar, 'UNO@ejemplo.com') === 'Espere un minuto antes de enviar otra prueba a esa dirección.'   // 10: una por minuto a cada dirección
+        && enviar_prueba($t('2026-12-16 13:10'), $enviar, 'otro@ejemplo.com') === 'Esa dirección no está en ninguna lista.';
     $falla = '';
-    $res[] = enviar_prueba($t('2026-12-16 13:12'), $enviar) === '' && (int)(estado_avisos()['ultimo_fallo'] ?? 0) === 0;   // 11
+    $res[] = enviar_prueba($t('2026-12-16 13:10'), $enviar, 'dos@ejemplo.com') === ''   // 11: otra dirección no espera; la que sale limpia el fallo
+        && enviar_prueba($t('2026-12-16 13:12'), $enviar, 'uno@ejemplo.com') === '' && (int)(estado_avisos()['ultimo_fallo'] ?? 0) === 0;
     $json = (string)file_get_contents(archivo_avisos());
     $res[] = !str_contains($json, '"clave"') && (fileperms(archivo_correo()) & 0077) === 0;   // 12: el estado no lleva la contraseña; correo.json solo para el dueño
+    // Las dos listas: «revisar» va solo a su lista; con esa lista vacía, no sale
+    $para = [];
+    $enviar2 = function (array $c, array $m) use (&$para) { $para[] = $m['clase'] . ':' . implode(',', $c['destinos']); return ''; };
+    $guardar('2026-12-16 15.00', ['casos' => [['p' => 'R', 'texto' => 'flota · MGA 07768 · 16DIC26 · REVISAR', 'motivo' => 'no coincide con la columna TOT']]]);
+    ejecutar_revision($t('2026-12-16 15:20'), $enviar2);
+    $res[] = $para === [];                                                            // 13: sin lista de revisar, no sale
+    guardar_config_correo(['buzon' => 'avisos@ejemplo.com', 'clave' => 'x', 'destinos' => ['uno@ejemplo.com'], 'destinos_revisar' => ['solo@ejemplo.com']]);
+    $guardar('2026-12-16 17.00', ['casos' => [['p' => 'R', 'texto' => 'flota · MGA 07768 · 16DIC26 · REVISAR', 'motivo' => 'no coincide con la columna TOT']]]);
+    ejecutar_revision($t('2026-12-16 17:20'), $enviar2);
+    $res[] = $para === ['revisar:solo@ejemplo.com'];                                  // 14: solo a la lista de revisar
+    $guardar('2026-12-16 18.00', ['resultado' => 'detuvo']);
+    ejecutar_revision($t('2026-12-16 18:20'), $enviar2);
+    $res[] = end($para) === 'detenida:uno@ejemplo.com';                               // 15: la detenida, a las serias
+    $para = [];
+    $falla = '';
+    enviar_prueba($t('2026-12-16 18:30'), $enviar2, 'solo@ejemplo.com');
+    enviar_prueba($t('2026-12-16 18:30'), $enviar2, 'uno@ejemplo.com');
+    $res[] = $para === ['prueba:solo@ejemplo.com', 'prueba:uno@ejemplo.com'] && estado_avisos()['historial'][0]['destinos'] === 1;   // 16: cada prueba, solo a su dirección
     echo json_encode($res);
     exit;
 }
@@ -67,7 +87,13 @@ ok_c($r['correos'] === [], 'falta: a la 1:10 todavía no (la de las 12:00 dura 1
 $r = revisar_avisos($corridas, [], t('2026-12-16 01:20'));
 ok_c(count($r['correos']) === 1 && $r['correos'][0]['asunto'] === 'WizLink: no llegó la corrida Operativa de las 12:00 a. m.', 'falta: a la 1:20, «no llegó la corrida Operativa de las 12:00 a. m.»');
 ok_c(str_contains($r['correos'][0]['texto'], 'Última que llegó: ayer, 10:00 p. m. · Operativa · Terminó') && str_contains($r['correos'][0]['texto'], 'Próxima en el horario: hoy, 3:00 a. m. · Operativa'), 'falta: la última que llegó y la próxima');
-ok_c(str_contains($r['correos'][0]['texto'], 'Que BlueZone esté conectado') && str_contains($r['correos'][0]['texto'], 'https://wizlink.bytopo.net/'), 'falta: qué revisar y el enlace al sitio');
+ok_c(str_contains($r['correos'][0]['texto'], 'Que BlueZone esté conectado'), 'falta: qué revisar en la máquina virtual');
+ok_c(str_contains($r['correos'][0]['texto'], '- 12:00 a. m. · Operativa · ✕ No llegó · inicio — · fin —') && str_contains($r['correos'][0]['texto'], '- 3:00 a. m. · Operativa · ○ Pendiente')
+     && str_contains($r['correos'][0]['html'], 'Corridas de hoy'), 'turnos: cada correo lleva las corridas de hoy');
+$cd = $c('2026-12-16 07.31', ['segundos' => 905]);
+revisar_avisos([$cd], [], t('2026-12-16 08:00'));
+[$tt] = tabla_turnos_correo();
+ok_c(str_contains($tt, '- 7:30 a. m. · Operativa · ✓ Terminó · inicio 7:31 a. m. · fin 7:46 a. m.'), 'turnos: con su hora de inicio y de fin');
 $e = $r['estado'];
 ok_c(revisar_avisos($corridas, $e, t('2026-12-16 05:10'))['correos'] === [], 'recordatorio: antes de 4 horas, nada');
 $r = revisar_avisos($corridas, $e, t('2026-12-16 05:20'));
@@ -80,7 +106,8 @@ ok_c(count($r['correos']) === 1 && $v['asunto'] === 'WizLink: las corridas volvi
 ok_c(str_contains($v['texto'], 'faltaron 4: Operativa de hoy, 12:00 a. m., Operativa de hoy, 3:00 a. m., Extendida 120 de hoy, 4:00 a. m., Operativa de hoy, 7:30 a. m.')
      && str_contains($v['texto'], 'durante 11 h 00 min'), 'volvieron: las 4 que se perdieron y cuánto duró el corte');
 $r = revisar_avisos(array_merge([$c('2026-12-16 07.31')], $corridas), $e, t('2026-12-16 07:50'));
-ok_c(str_contains($r['correos'][0]['texto'] ?? '', 'faltaron 3') && !str_contains($r['correos'][0]['texto'] ?? '', '7:30'), 'volvieron: la que empezó a las 7:31 es la de las 7:30, no se perdió');
+$parr = explode('Corridas de hoy', $r['correos'][0]['texto'] ?? '')[0];
+ok_c(str_contains($parr, 'faltaron 3') && !str_contains($parr, '7:30'), 'volvieron: la que empezó a las 7:31 es la de las 7:30, no se perdió');
 $r = revisar_avisos([$c('2026-11-30 22.00')], [], t('2026-12-01 05:30'));
 ok_c(str_contains($r['correos'][0]['asunto'] ?? '', 'no llegaron 2 corridas') && str_contains($r['correos'][0]['texto'], 'Extendida 365 de hoy, 1:00 a. m.'), 'día 1: con varias que faltan de una vez, las nombra (Ext. 365 de la 1:00)');
 ok_c(revisar_avisos([], [], t('2026-12-16 09:00'))['correos'] === [], 'sin ninguna corrida guardada, nada');
@@ -97,6 +124,42 @@ ok_c(revisar_avisos($p, $r['estado'], t('2026-12-16 08:15'))['correos'] === [], 
 $r2 = revisar_avisos([$c('2026-12-16 07.30', ['pausa' => 'Entre a https://otro.sitio.invalid/x o www.otro.invalid'])], [], t('2026-12-16 08:00'));
 ok_c(!str_contains($r2['correos'][0]['texto'] . $r2['correos'][0]['html'], 'otro.sitio.invalid') && !str_contains($r2['correos'][0]['texto'], 'www.otro') && str_contains($r2['correos'][0]['texto'], '[enlace quitado]'), 'pausa: el motivo va sin enlaces');
 
+// ------------------------------------------------------------------ la corrida que se detuvo (Iván, 16-dic)
+$det = fn(string $corrida, array $casos) => $c($corrida, ['resultado' => 'detuvo', 'segundos' => 467, 'casos' => $casos]);
+$base = [$c('2026-12-16 07.30')];
+$r = revisar_avisos(array_merge([$det('2026-12-16 09.00', [])], $base), [], t('2026-12-16 09:20'));
+ok_c($r['correos'] === [] && $r['estado']['detenidas'] === ['2026-12-16_09.00'], 'detenida: la primera revisión solo anota las que ya estaban (sin correos viejos)');
+$e = $r['estado'];
+$con = [$det('2026-12-16 10.15', [['p' => 'N', 'texto' => 'BlueZone se desconectó del mainframe a las 10:22:40', 'motivo' => '']]), $det('2026-12-16 09.00', [])];
+$r = revisar_avisos(array_merge($con, $base), $e, t('2026-12-16 10:40'));
+$md = $r['correos'][0] ?? ['asunto' => '', 'texto' => ''];
+ok_c(count($r['correos']) === 1 && $md['asunto'] === 'WizLink: se detuvo la corrida Operativa de las 10:15 a. m.', 'detenida: un correo por la corrida nueva que se detuvo');
+ok_c(str_contains($md['texto'], 'BlueZone perdió la conexión con el mainframe') && str_contains($md['texto'], 'Qué hacer: Nada, si la corrida siguiente llega') && str_contains($md['texto'], 'Se detuvo después de: 7 min 47 s'), 'detenida: qué pasó y qué hacer, con las palabras del caso conocido');
+ok_c(revisar_avisos(array_merge($con, $base), $r['estado'], t('2026-12-16 10:55'))['correos'] === [], 'detenida: una sola vez por corrida');
+$rara = [$det('2026-12-16 12.30', [['p' => 'E', 'texto' => 'Error inesperado con Cliente Inventado Uno 999999', 'motivo' => 'algo nuevo con Cliente Inventado Uno']])];
+$mr = revisar_avisos(array_merge($rara, $con, $base), $r['estado'], t('2026-12-16 12:50'))['correos'][0] ?? ['texto' => '', 'html' => ''];
+ok_c(!str_contains($mr["texto"] . $mr["html"], "Cliente Inventado") && !str_contains($mr["texto"], "999999") && str_contains($mr["texto"], 'El motivo quedó en el diagnóstico'), 'detenida: un caso desconocido no copia el texto de WizLink (puede traer datos)');
+$muchas = array_map(fn($h) => $det('2026-12-16 ' . $h, []), ['17.00', '15.00', '12.30']);
+$r = revisar_avisos(array_merge([$det('2026-12-16 18.00', [])], $muchas, $con, $base), revisar_avisos(array_merge($con, $base), $e, t('2026-12-16 10:40'))['estado'], t('2026-12-16 18:20'));
+ok_c(count($r['correos']) === 3 && str_contains($r['correos'][0]['asunto'], '12:30 p. m.'), 'detenida: hasta 3 por revisión, de la más vieja a la más nueva');
+ok_c(count(revisar_avisos(array_merge([$det('2026-12-16 18.00', [])], $muchas, $con, $base), $r['estado'], t('2026-12-16 18:35'))['correos']) === 1, 'detenida: la que quedó sale en la revisión siguiente');
+
+// ------------------------------------------------------------------ cualquier revisar, a su propia lista (Iván, 16-dic)
+$rev = fn(string $corrida, array $casos) => $c($corrida, ['casos' => $casos]);
+$flota = ['p' => 'R', 'texto' => 'flota · MGA 07768 · 16DIC26 · REVISAR · leídas 31', 'motivo' => 'TOTAL ON-HAND (25) no coincide con la columna TOT (24)'];
+$r = revisar_avisos([$rev('2026-12-16 07.30', [$flota])], [], t('2026-12-16 08:00'));
+ok_c($r['correos'] === [] && $r['estado']['revisadas'] === ['2026-12-16_07.30'], 'revisar: la primera revisión solo anota las que ya estaban');
+$rara = ['p' => 'R', 'texto' => 'contrato raro de Cliente Inventado Dos 999999', 'motivo' => 'Cliente Inventado Dos'];
+$lista = [$rev('2026-12-16 09.00', [$flota, $rara]), $rev('2026-12-16 07.30', [$flota])];
+$r = revisar_avisos($lista, $r['estado'], t('2026-12-16 09:20'));
+$mv = $r['correos'][0] ?? ['asunto' => '', 'texto' => '', 'html' => '', 'lista' => ''];
+ok_c(count($r['correos']) === 1 && $mv['lista'] === 'revisar' && $mv['asunto'] === 'WizLink: 2 en revisar en la corrida Operativa de las 9:00 a. m.', 'revisar: un correo, solo para la lista de revisar');
+ok_c(str_contains($mv['texto'], 'La flota no cuadró con la línea TOTAL de Wizard (en MGA 07768, día 16DIC26)') && str_contains($mv['texto'], 'Un caso que el sitio todavía no conoce'), 'revisar: qué quedó y dónde, con los títulos fijos');
+ok_c(!str_contains($mv['texto'] . $mv['html'], 'Cliente Inventado') && !str_contains($mv['texto'], '999999'), 'revisar: no copia el texto suelto de WizLink');
+ok_c(revisar_avisos($lista, $r['estado'], t('2026-12-16 09:35'))['correos'] === [], 'revisar: una sola vez por corrida');
+$r2 = revisar_avisos(array_merge([$c('2026-12-16 10.15', ['resultado' => 'detuvo', 'casos' => [$flota]])], $lista), $r['estado'], t('2026-12-16 10:40'));
+ok_c(count($r2['correos']) === 1 && $r2['correos'][0]['clase'] === 'detenida' && $r2['correos'][0]['lista'] === 'serias', 'revisar: una detenida va a las serias, no también a revisar');
+
 // ------------------------------------------------------------------ las direcciones (D1)
 ok_c(leer_destinos("uno@ejemplo.com\r\n dos@ejemplo.com ,UNO@ejemplo.com\n\n") === [['uno@ejemplo.com', 'dos@ejemplo.com'], ''], 'direcciones: una por línea o con comas, sin repetir');
 ok_c(leer_destinos('no-es-correo')[1] !== '' && leer_destinos("a@ejemplo.com\nBcc: b@ejemplo.com")[1] !== '', 'direcciones: lo que no es una dirección no se guarda');
@@ -112,6 +175,7 @@ $todos = $r['correos'][0]['texto'] . implode('', array_map(fn($x) => $x['texto']
 ok_c(!preg_match('/\b(vos|tú|tenés|podés|revisá|fijate|Listo)\b/u', $todos), 'textos: con «usted», sin «vos» ni «tú» ni frases casuales');
 ok_c(!preg_match('/\d{6,}/', strip_tags($todos)), 'textos: sin números de contrato ni de reserva');
 ok_c(!str_contains($todos, 'm..') && !str_contains($todos, '..'), 'textos: sin puntos dobles después de «a. m.»');
+ok_c(!preg_match('~https?://|www\.|<a |bytopo|\.net\b~i', $todos), 'textos: ningún correo lleva enlaces ni la dirección del sitio (Iván, 16-dic)');
 
 // ------------------------------------------------------------------ el envío por SMTP, contra el servidor de prueba
 $tmp = sys_get_temp_dir() . '/wizlink-smtp-' . bin2hex(random_bytes(4));
@@ -142,7 +206,7 @@ try {
     ok_c($err === '' && str_contains($rec, 'RCPT:<uno@ejemplo.com>,<dos@ejemplo.com>'), 'smtp: sale a las dos direcciones (' . $err . ')');
     preg_match_all('/\r\n\r\n([A-Za-z0-9+\/=\r\n]+)\r\n--/', $rec, $partes);
     $cuerpo = implode('', array_map(fn($p) => base64_decode(str_replace("\r\n", '', $p)), $partes[1]));
-    ok_c(str_contains($cuerpo, 'No llegó la corrida Operativa de hoy, 12:00 a. m.') && str_contains($cuerpo, '<a href="https://wizlink.bytopo.net/"'), 'smtp: llega el texto y el HTML');
+    ok_c(str_contains($cuerpo, 'No llegó la corrida Operativa de hoy, 12:00 a. m.') && str_contains($cuerpo, 'Alerta seria'), 'smtp: llega el texto y el HTML');
     ok_c(!str_contains($rec, $claveSmtp), 'smtp: la contraseña no va dentro del mensaje');
     $err = enviar_smtp($cc, 'x', 'x', 'x', 0, ['smtp_servidor' => 'localhost', 'smtp_puerto' => $puerto]);
     ok_c(str_contains($err, 'No se pudo conectar'), 'smtp: un certificado que no se puede confirmar no se acepta (nunca sin revisar)');
@@ -158,7 +222,8 @@ foreach (glob(dirname(__DIR__) . '/lib/*.php') as $f) copy($f, $copia . '/lib/' 
 $salidaCopia = shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' --copia ' . escapeshellarg($copia) . ' 2>&1');
 $res = json_decode((string)$salidaCopia, true);
 $nombres = ['sin buzón, nada', 'falta: manda', '15 min después, nada', 'recordatorio que no salió', 'no insiste antes de una hora', 'a la hora sale',
-    'después, nada', 'volvieron', 'pausa una vez', 'la prueba dice por qué', 'una prueba por minuto', 'la prueba que sale limpia el fallo', 'sin contraseña en el estado; correo.json privado'];
+    'después, nada', 'volvieron', 'pausa una vez', 'la prueba dice por qué', 'una prueba por minuto a cada dirección (y solo de las listas)', 'otra dirección no espera; la que sale limpia el fallo', 'sin contraseña en el estado; correo.json privado',
+    'revisar sin su lista, no sale', 'revisar solo a su lista', 'detenida a las serias', 'cada prueba, solo a su dirección'];
 if (!is_array($res) || count($res) !== count($nombres)) ok_c(false, 'revisión: la copia no respondió: ' . trim((string)$salidaCopia));
 else foreach ($nombres as $i => $n) ok_c($res[$i] === true, 'revisión: ' . $n);
 $tarea = shell_exec('cd /tmp && ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($copia . '/lib/tarea_avisos.php') . ' 2>&1');

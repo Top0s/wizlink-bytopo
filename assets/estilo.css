@@ -386,3 +386,23 @@ input[type="email"]:focus-visible, textarea:focus-visible { outline: 3px solid v
   .menu a, .menu .enlace-boton { padding: 10px 3px; font-size: .84rem; }
   .menu .cuenta-barra { margin-left: 3px; padding: 0 5px; }
 }
+/* 2.3.0: las dos listas de «Avisos», una dirección por fila con «Enviar prueba» y «Quitar» (Iván, 16-dic) */
+.lista-avisos { background: var(--tarjeta); border: 1px solid var(--borde); border-radius: 12px; padding: 16px 18px; margin: 0 0 16px; max-width: 720px; box-shadow: var(--sombra); }
+.lista-avisos h3 { margin: 0; font-size: 1.05rem; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.cuenta-lista { font-weight: 400; font-size: .9rem; color: var(--texto-2); }
+.nota-lista { margin: 4px 0 12px; font-size: .92rem; }
+.correos { list-style: none; margin: 0 0 14px; padding: 0; border: 1px solid var(--borde); border-radius: 10px; }
+.correos li { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; padding: 8px 10px 8px 14px; }
+.correos li + li { border-top: 1px solid var(--borde); }
+.correo-dir { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.correo-botones { display: flex; gap: 8px; flex-wrap: wrap; }
+.correo-botones form { margin: 0; }
+.boton-chico { padding: 8px 12px; font-size: .92rem; }
+.boton-quitar { background: var(--tarjeta); color: var(--error-t); border-color: var(--error-b); }
+.boton-quitar:hover { background: var(--error-f); border-color: var(--error-t); }
+.lista-vacia { margin: 0 0 14px; padding: 10px 14px; border: 1px dashed var(--borde-fuerte); border-radius: 10px; color: var(--texto-2); }
+.agregar-correo { margin: 0; }
+.agregar-correo label { font-size: .95rem; }
+.agregar-fila { display: flex; gap: 8px; }
+.agregar-fila input { flex: 1 1 auto; min-width: 0; }
+.agregar-fila .boton { flex: none; padding-left: 14px; padding-right: 14px; }
